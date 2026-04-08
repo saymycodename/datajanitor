@@ -61,6 +61,10 @@ class DataJanitorObservation(Observation):
     column_count: int = Field(default=0, description="Columns in the primary table")
     step_number: int = Field(default=0, description="Current step in the episode")
     max_steps: int = Field(default=50, description="Maximum steps for this task")
+    action_history: List[Dict[str, Any]] = Field(
+        default_factory=list,
+        description="Recent actions and their reward deltas (last 10)",
+    )
 
 
 class DataJanitorState(State):

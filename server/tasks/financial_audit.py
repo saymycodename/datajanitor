@@ -1,4 +1,4 @@
-"""Task 3 — Financial Audit (Hard): Invoice records with complex interdependent issues."""
+"""Task 3 — Financial Audit (Easy): Invoice records with structured, well-separated issues."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from typing import Any, Dict, Tuple
 
 import numpy as np
 import pandas as pd
+from faker import Faker
 
 try:
     from server.tasks.base import QualityCheck, Task
@@ -14,13 +15,6 @@ try:
 except ImportError:
     from .base import QualityCheck, Task
     from ..data_engine import DataEngine
-
-CUSTOMER_NAMES = [
-    "Acme Corp", "Globex Industries", "Initech LLC", "Umbrella Co", "Wayne Enterprises",
-    "Stark Industries", "Cyberdyne Systems", "Soylent Corp", "Massive Dynamic", "Hooli Inc",
-    "Pied Piper", "Dunder Mifflin", "Sterling Cooper", "Wonka Industries", "Tyrell Corp",
-    "Weyland-Yutani", "InGen Labs", "Oscorp", "LexCorp", "Aperture Science",
-]
 
 EXPENSE_CATEGORIES = [
     "Software Licenses", "Hardware", "Consulting", "Travel", "Office Supplies",
@@ -34,13 +28,10 @@ EXPENSE_CATEGORIES = [
 
 def check_no_duplicate_invoices(engine: DataEngine) -> Tuple[float, str]:
     df = engine.get_table("main")
-    id_col = "invoice_id" if "invoice_id" in df.columns else next(
-        (c for c in df.columns if "invoice" in c.lower() and "id" in c.lower()), None
-    )
+    id_col = next((c for c in df.columns if "invoice" in c.lower() and "id" in c.lower()), None)
     if id_col is None:
         return 0.5, "Cannot identify invoice_id column"
-    dup_mask = df.duplicated(subset=[id_col], keep="first")
-    dup_count = int(dup_mask.sum())
+    dup_count = int(df.duplicated(subset=[id_col], keep="first").sum())
     if dup_count == 0:
         return 1.0, "No duplicate invoices"
     return max(0.0, 1.0 - dup_count / len(df)), f"{dup_count} duplicate invoice IDs found"
@@ -50,17 +41,14 @@ def check_tax_calculations(engine: DataEngine) -> Tuple[float, str]:
     df = engine.get_table("main")
     needed = {"subtotal", "tax_rate", "tax_amount"}
     cols = {c.lower(): c for c in df.columns}
-    if not needed.issubset(set(cols)):
+    if not needed.issubset(cols):
         return 0.5, f"Missing columns for tax check. Have: {list(df.columns)}"
     total = len(df)
     valid = 0
     for _, row in df.iterrows():
         try:
-            sub = float(row[cols["subtotal"]])
-            rate = float(row[cols["tax_rate"]])
-            tax = float(row[cols["tax_amount"]])
-            expected = round(sub * rate, 2)
-            if abs(tax - expected) < 0.02:
+            expected = round(float(row[cols["subtotal"]]) * float(row[cols["tax_rate"]]), 2)
+            if abs(float(row[cols["tax_amount"]]) - expected) < 0.02:
                 valid += 1
         except (ValueError, TypeError):
             pass
@@ -73,17 +61,14 @@ def check_total_calculations(engine: DataEngine) -> Tuple[float, str]:
     df = engine.get_table("main")
     needed = {"subtotal", "tax_amount", "total"}
     cols = {c.lower(): c for c in df.columns}
-    if not needed.issubset(set(cols)):
-        return 0.5, f"Missing columns for total check"
+    if not needed.issubset(cols):
+        return 0.5, "Missing columns for total check"
     total_rows = len(df)
     valid = 0
     for _, row in df.iterrows():
         try:
-            sub = float(row[cols["subtotal"]])
-            tax = float(row[cols["tax_amount"]])
-            tot = float(row[cols["total"]])
-            expected = round(sub + tax, 2)
-            if abs(tot - expected) < 0.02:
+            expected = round(float(row[cols["subtotal"]]) + float(row[cols["tax_amount"]]), 2)
+            if abs(float(row[cols["total"]]) - expected) < 0.02:
                 valid += 1
         except (ValueError, TypeError):
             pass
@@ -94,25 +79,20 @@ def check_total_calculations(engine: DataEngine) -> Tuple[float, str]:
 
 def check_status_consistency(engine: DataEngine) -> Tuple[float, str]:
     df = engine.get_table("main")
-    status_col = "status" if "status" in df.columns else None
-    paid_col = "amount_paid" if "amount_paid" in df.columns else None
-    total_col = "total" if "total" in df.columns else None
-    if not all([status_col, paid_col, total_col]):
+    required = ["status", "amount_paid", "total"]
+    if not all(c in df.columns for c in required):
         return 0.5, "Missing columns for status consistency check"
     total_rows = len(df)
     valid = 0
     for _, row in df.iterrows():
         try:
-            status = str(row[status_col]).strip().lower()
-            paid = float(row[paid_col])
-            total_val = float(row[total_col])
+            status = str(row["status"]).strip().lower()
+            paid = float(row["amount_paid"])
+            total_val = float(row["total"])
             if status == "paid" and paid >= total_val - 0.01:
                 valid += 1
             elif status in ("pending", "overdue") and paid < total_val - 0.01:
                 valid += 1
-            elif status not in ("paid", "pending", "overdue"):
-                pass
-            # else inconsistent
         except (ValueError, TypeError):
             pass
     if valid == total_rows:
@@ -122,17 +102,15 @@ def check_status_consistency(engine: DataEngine) -> Tuple[float, str]:
 
 def check_date_logic(engine: DataEngine) -> Tuple[float, str]:
     df = engine.get_table("main")
-    inv_col = "invoice_date" if "invoice_date" in df.columns else None
-    due_col = "due_date" if "due_date" in df.columns else None
-    if not all([inv_col, due_col]):
+    if not all(c in df.columns for c in ("invoice_date", "due_date")):
         return 0.5, "Missing date columns"
     total_rows = len(df)
     valid = 0
-    issues = {"future_invoice": 0, "due_before_invoice": 0, "bad_format": 0}
+    issues: dict[str, int] = {"future_invoice": 0, "due_before_invoice": 0, "bad_format": 0}
     for _, row in df.iterrows():
         try:
-            inv = pd.to_datetime(str(row[inv_col]).strip())
-            due = pd.to_datetime(str(row[due_col]).strip())
+            inv = pd.to_datetime(str(row["invoice_date"]).strip())
+            due = pd.to_datetime(str(row["due_date"]).strip())
             ok = True
             if inv > pd.Timestamp.now():
                 issues["future_invoice"] += 1
@@ -146,7 +124,7 @@ def check_date_logic(engine: DataEngine) -> Tuple[float, str]:
             issues["bad_format"] += 1
     if valid == total_rows:
         return 1.0, "All dates are logically consistent"
-    return valid / total_rows, f"Date issues: {dict((k, v) for k, v in issues.items() if v > 0)}"
+    return valid / total_rows, f"Date issues: {dict((k, v) for k, v in issues.items() if v)}"
 
 
 def check_positive_amounts(engine: DataEngine) -> Tuple[float, str]:
@@ -157,14 +135,10 @@ def check_positive_amounts(engine: DataEngine) -> Tuple[float, str]:
     if not amount_cols:
         return 0.5, "No amount columns found"
     total = len(df) * len(amount_cols)
-    negative = 0
-    for col in amount_cols:
-        for val in df[col]:
-            try:
-                if float(val) < 0:
-                    negative += 1
-            except (ValueError, TypeError):
-                pass
+    negative = sum(
+        1 for col in amount_cols for val in df[col]
+        if pd.notna(val) and float(val) < 0
+    )
     if negative == 0:
         return 1.0, "All monetary amounts are non-negative"
     return 1.0 - negative / total, f"{negative} negative monetary values found"
@@ -172,12 +146,10 @@ def check_positive_amounts(engine: DataEngine) -> Tuple[float, str]:
 
 def check_customer_references(engine: DataEngine) -> Tuple[float, str]:
     df = engine.get_table("main")
-    cid_col = "customer_id" if "customer_id" in df.columns else None
-    cname_col = "customer_name" if "customer_name" in df.columns else None
-    if not all([cid_col, cname_col]):
+    if not all(c in df.columns for c in ("customer_id", "customer_name")):
         return 0.5, "Missing customer columns"
-    pairs = df[[cid_col, cname_col]].dropna().drop_duplicates()
-    id_to_names = pairs.groupby(cid_col)[cname_col].nunique()
+    pairs = df[["customer_id", "customer_name"]].dropna().drop_duplicates()
+    id_to_names = pairs.groupby("customer_id")["customer_name"].nunique()
     inconsistent = int((id_to_names > 1).sum())
     total_ids = len(id_to_names)
     if inconsistent == 0:
@@ -189,24 +161,22 @@ def check_customer_references(engine: DataEngine) -> Tuple[float, str]:
 
 def check_no_nulls_required(engine: DataEngine) -> Tuple[float, str]:
     df = engine.get_table("main")
-    required = ["invoice_id", "customer_id", "subtotal", "total", "status"]
-    existing = [c for c in required if c in df.columns]
-    if not existing:
+    required = [c for c in ("invoice_id", "customer_id", "subtotal", "total", "status") if c in df.columns]
+    if not required:
         return 0.5, "Required columns not found"
-    total = len(df) * len(existing)
-    nulls = sum(int(df[c].isnull().sum()) for c in existing)
+    total = len(df) * len(required)
+    nulls = sum(int(df[c].isnull().sum()) for c in required)
     if nulls == 0:
         return 1.0, "No nulls in required invoice fields"
-    return 1.0 - nulls / total, f"{nulls} null values in required columns {existing}"
+    return 1.0 - nulls / total, f"{nulls} null values in required columns {required}"
 
 
 def check_consistent_categories(engine: DataEngine) -> Tuple[float, str]:
     df = engine.get_table("main")
-    col = "category" if "category" in df.columns else None
-    if col is None:
+    if "category" not in df.columns:
         return 0.5, "No category column"
     clean_set = set(EXPENSE_CATEGORIES)
-    non_null = df[col].dropna()
+    non_null = df["category"].dropna()
     valid = int(non_null.isin(clean_set).sum())
     total = len(df)
     if valid == total:
@@ -217,11 +187,10 @@ def check_consistent_categories(engine: DataEngine) -> Tuple[float, str]:
 
 def check_currency_consistency(engine: DataEngine) -> Tuple[float, str]:
     df = engine.get_table("main")
-    col = "currency" if "currency" in df.columns else None
-    if col is None:
+    if "currency" not in df.columns:
         return 0.5, "No currency column"
-    non_null = df[col].dropna()
     valid_currencies = {"USD", "EUR", "GBP"}
+    non_null = df["currency"].dropna()
     valid = int(non_null.isin(valid_currencies).sum())
     total = len(df)
     if valid == total:
@@ -255,7 +224,7 @@ class FinancialAuditTask(Task):
                 "Fix all issues to pass the audit. This requires understanding "
                 "relationships between fields — not just column-level fixes."
             ),
-            difficulty="hard",
+            difficulty="easy",
             max_steps=50,
             quality_checks=[
                 QualityCheck("No Duplicate Invoices", "Each invoice_id must be unique", 0.12, check_no_duplicate_invoices),
@@ -272,28 +241,19 @@ class FinancialAuditTask(Task):
         )
 
     def generate_data(self, seed: int = 42) -> Dict[str, pd.DataFrame]:
+        fake = Faker()
+        Faker.seed(seed)
         rng = np.random.default_rng(seed)
         n = 300
 
+        # Build a stable customer_id → name mapping
         customer_ids = [f"CUST-{i:04d}" for i in range(1, 21)]
-        cid_to_name = dict(zip(customer_ids, CUSTOMER_NAMES))
+        customer_names = [fake.company() for _ in range(20)]
+        cid_to_name = dict(zip(customer_ids, customer_names))
 
-        from datetime import datetime, timedelta
-
-        ids = [f"INV-{i:05d}" for i in range(1, n + 1)]
         cids = rng.choice(customer_ids, n).tolist()
-        cnames = [cid_to_name[cid] for cid in cids]
-
-        base_date = datetime(2023, 1, 1)
-        inv_dates = [(base_date + timedelta(days=int(rng.integers(0, 730)))).strftime("%Y-%m-%d") for _ in range(n)]
-        due_dates = []
-        for d_str in inv_dates:
-            d = datetime.strptime(d_str, "%Y-%m-%d")
-            due = d + timedelta(days=int(rng.integers(15, 60)))
-            due_dates.append(due.strftime("%Y-%m-%d"))
-
-        subtotals = np.round(rng.uniform(100.0, 50000.0, n), 2)
-        tax_rates = np.round(rng.choice([0.05, 0.07, 0.08, 0.10, 0.12, 0.15], n), 2)
+        subtotals = np.round(rng.uniform(100, 50_000, n), 2)
+        tax_rates = rng.choice([0.05, 0.07, 0.08, 0.10, 0.12, 0.15], n).astype(float)
         tax_amounts = np.round(subtotals * tax_rates, 2)
         totals = np.round(subtotals + tax_amounts, 2)
 
@@ -310,105 +270,87 @@ class FinancialAuditTask(Task):
                 amounts_paid.append(0.0)
 
         categories = rng.choice(EXPENSE_CATEGORIES, n).tolist()
-        currencies = rng.choice(["USD", "EUR", "GBP"], n, p=[0.7, 0.2, 0.1]).tolist()
-        notes = [f"Invoice for {cat.lower()}" for cat in categories]
 
-        df = pd.DataFrame(
-            {
-                "invoice_id": ids,
-                "customer_id": cids,
-                "customer_name": cnames,
-                "invoice_date": inv_dates,
-                "due_date": due_dates,
-                "subtotal": subtotals.tolist(),
-                "tax_rate": tax_rates.tolist(),
-                "tax_amount": tax_amounts.tolist(),
-                "total": totals.tolist(),
-                "amount_paid": amounts_paid,
-                "status": statuses,
-                "currency": currencies,
-                "category": categories,
-                "notes": notes,
-            }
-        )
+        df = pd.DataFrame({
+            "invoice_id": [f"INV-{i:05d}" for i in range(1, n + 1)],
+            "customer_id": cids,
+            "customer_name": [cid_to_name[c] for c in cids],
+            "invoice_date": [fake.date_between("-2y", "today").isoformat() for _ in range(n)],
+            "due_date": [fake.date_between("today", "+60d").isoformat() for _ in range(n)],
+            "subtotal": subtotals.tolist(),
+            "tax_rate": tax_rates.tolist(),
+            "tax_amount": tax_amounts.tolist(),
+            "total": totals.tolist(),
+            "amount_paid": amounts_paid,
+            "status": statuses,
+            "currency": rng.choice(["USD", "EUR", "GBP"], n, p=[0.7, 0.2, 0.1]).tolist(),
+            "category": categories,
+            "notes": [fake.sentence(nb_words=6) for _ in range(n)],
+        })
 
-        # --- Corruptions ---
+        # --- Aggressive Corruptions (target ~0.45 initial quality) ---
 
-        # 1. Duplicate invoices (~15 exact copies)
-        dup_idx = rng.choice(n, 15, replace=False)
-        dup_rows = df.iloc[dup_idx].copy()
+        # 1. ~60 duplicate invoices
+        dup_rows = df.iloc[rng.choice(n, 60, replace=False)].copy()
         df = pd.concat([df, dup_rows], ignore_index=True)
-        total_rows = len(df)
+        N = len(df)
 
-        # 2. Tax calculation errors (~25 rows)
-        tax_bad = rng.choice(total_rows, 25, replace=False)
-        for idx in tax_bad:
-            offset = rng.choice([-0.50, 0.50, -1.00, 1.00, -5.00, 5.00, 10.00, -10.00])
+        # 2. ~150 tax calculation errors
+        for idx in rng.choice(N, 150, replace=False):
+            offset = rng.choice([-0.5, 0.5, -1, 1, -5, 5, 10, -10, 25, -25])
             df.at[idx, "tax_amount"] = round(float(df.at[idx, "tax_amount"]) + offset, 2)
 
-        # 3. Total calculation errors (~20 rows, some overlap with tax errors)
-        total_bad = rng.choice(total_rows, 20, replace=False)
-        for idx in total_bad:
-            offset = rng.choice([-1.00, 1.00, -5.00, 5.00, -0.01, 0.01, 50.00, -50.00])
+        # 3. ~140 total calculation errors
+        for idx in rng.choice(N, 140, replace=False):
+            offset = rng.choice([-1, 1, -5, 5, -50, 50, 100, -100])
             df.at[idx, "total"] = round(float(df.at[idx, "total"]) + offset, 2)
 
-        # 4. Status inconsistencies (~15 rows)
-        status_bad = rng.choice(total_rows, 15, replace=False)
-        for idx in status_bad:
-            current_status = df.at[idx, "status"]
+        # 4. ~120 status inconsistencies
+        for idx in rng.choice(N, 120, replace=False):
             total_val = float(df.at[idx, "total"])
-            if current_status == "paid":
-                df.at[idx, "amount_paid"] = round(total_val * rng.uniform(0.0, 0.5), 2)
+            if df.at[idx, "status"] == "paid":
+                df.at[idx, "amount_paid"] = round(total_val * rng.uniform(0, 0.5), 2)
             else:
                 df.at[idx, "amount_paid"] = float(total_val)
 
-        # 5. Date logic violations (~12 rows)
-        date_bad = rng.choice(total_rows, 12, replace=False)
-        for idx in date_bad:
+        # 5. ~100 date logic violations
+        for idx in rng.choice(N, 100, replace=False):
             v = rng.integers(0, 3)
             if v == 0:
                 df.at[idx, "invoice_date"] = "2027-06-15"
             elif v == 1:
-                inv = df.at[idx, "invoice_date"]
                 df.at[idx, "due_date"] = "2022-01-01"
             else:
                 df.at[idx, "invoice_date"] = "2028-12-31"
 
-        # 6. Negative amounts (~10 rows)
-        neg_bad = rng.choice(total_rows, 10, replace=False)
-        for idx in neg_bad:
+        # 6. ~80 negative amounts
+        for idx in rng.choice(N, 80, replace=False):
             col = rng.choice(["subtotal", "tax_amount", "total", "amount_paid"])
-            val = float(df.at[idx, col])
+            val = float(df.at[idx, col]) if pd.notna(df.at[idx, col]) else 100.0
             df.at[idx, col] = -abs(val)
 
-        # 7. Customer ID / name inconsistencies (~10 rows)
-        cust_bad = rng.choice(total_rows, 10, replace=False)
-        for idx in cust_bad:
-            wrong_name = rng.choice(CUSTOMER_NAMES)
-            df.at[idx, "customer_name"] = wrong_name
+        # 7. ~60 customer ID/name mismatches
+        for idx in rng.choice(N, 60, replace=False):
+            df.at[idx, "customer_name"] = rng.choice(customer_names)
 
-        # 8. Null required fields (~12 rows)
-        null_bad = rng.choice(total_rows, 12, replace=False)
+        # 8. ~50 null required fields
         null_cols = ["invoice_id", "customer_id", "subtotal", "total", "status"]
-        for idx in null_bad:
-            col = rng.choice(null_cols)
-            df.at[idx, col] = None
+        for idx in rng.choice(N, 50, replace=False):
+            df.at[idx, rng.choice(null_cols)] = None
 
-        # 9. Non-standard categories (~15 rows)
-        cat_bad = rng.choice(total_rows, 15, replace=False)
+        # 9. ~120 non-standard categories
         bad_cats = [
             "software licenses", "HARDWARE", "consulting services",
             "travel expenses", "office", "Mktg", "training & development",
             "maint.", "cloud", "prof. services", "misc", "Other",
             "IT Services", "Subscriptions", "Utilities",
         ]
-        for i, idx in enumerate(cat_bad):
-            df.at[idx, "category"] = bad_cats[i % len(bad_cats)]
+        for idx in rng.choice(N, 120, replace=False):
+            df.at[idx, "category"] = rng.choice(bad_cats)
 
-        # 10. Invalid currencies (~8 rows)
-        curr_bad = rng.choice(total_rows, 8, replace=False)
+        # 10. ~60 invalid currencies
         bad_curr = ["usd", "Eur", "US Dollar", "€", "$", "gbp", "JPY", "CAD"]
-        for i, idx in enumerate(curr_bad):
-            df.at[idx, "currency"] = bad_curr[i % len(bad_curr)]
+        for idx in rng.choice(N, 60, replace=False):
+            df.at[idx, "currency"] = rng.choice(bad_curr)
 
         return {"main": df}

@@ -237,6 +237,12 @@ class DataEngine:
         replacement = params.get("replacement", "")
         if not column or column not in df.columns:
             return df, f"Column '{column}' not found"
+        if not pattern:
+            return df, "Parameter 'pattern' is required"
+        try:
+            re.compile(pattern)
+        except re.error as e:
+            return df, f"Invalid regex pattern: {e}"
         mask = df[column].notna()
         before = df[column].copy()
         df.loc[mask, column] = df.loc[mask, column].astype(str).str.replace(pattern, replacement, regex=True)
@@ -302,6 +308,11 @@ class DataEngine:
             return df, f"Column '{column}' not found"
         lo = params.get("min")
         hi = params.get("max")
+        try:
+            lo = float(lo) if lo is not None else None
+            hi = float(hi) if hi is not None else None
+        except (ValueError, TypeError):
+            return df, f"Invalid min/max values: min={lo!r}, max={hi!r} (must be numeric)"
         df[column] = pd.to_numeric(df[column], errors="coerce")
         before = df[column].copy()
         df[column] = df[column].clip(lower=lo, upper=hi)
@@ -339,7 +350,16 @@ class DataEngine:
         if fmt:
             df[column] = pd.to_datetime(df[column], format=fmt, errors="coerce")
         else:
-            df[column] = pd.to_datetime(df[column], errors="coerce", dayfirst=False)
+            parsed = pd.to_datetime(df[column], errors="coerce", dayfirst=False)
+            # Retry unparsed values with dayfirst=True (handles DD-MM-YYYY)
+            mask = parsed.isna() & df[column].notna()
+            if mask.any():
+                import warnings
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore", UserWarning)
+                    retry = pd.to_datetime(df[column][mask], errors="coerce", dayfirst=True)
+                parsed[mask] = retry
+            df[column] = parsed
         df[column] = df[column].dt.strftime("%Y-%m-%d")
         df[column] = df[column].replace("NaT", None)
         after_nulls = int(df[column].isnull().sum())
@@ -349,17 +369,22 @@ class DataEngine:
 
     def _tx_add_column(self, df: pd.DataFrame, column: str, params: Dict) -> tuple:
         name = params.get("name", column)
-        expression = params.get("expression", "")
+        expression = str(params.get("expression", "")).strip()
         if not name or not expression:
             return df, "Parameters 'name' and 'expression' are required"
+        _BLOCKED = {"import", "exec", "eval(", "__", "open(", "os.", "sys.", "subprocess"}
+        if any(kw in expression.lower() for kw in _BLOCKED):
+            return df, f"Expression contains blocked keyword"
         try:
             df[name] = df.eval(expression)
             return df, f"Added column '{name}' = {expression}"
         except Exception:
+            safe_ns = {"__builtins__": {}, "abs": abs, "round": round,
+                        "float": float, "int": int, "str": str, "pd": pd, "np": np}
             results = []
             for _, row in df.iterrows():
                 try:
-                    results.append(eval(expression, {"__builtins__": {}}, {"row": row, "abs": abs, "round": round, "float": float, "int": int, "str": str, "pd": pd, "np": np}))
+                    results.append(eval(expression, safe_ns, {"row": row}))
                 except Exception:
                     results.append(None)
             df[name] = results
@@ -392,19 +417,24 @@ class DataEngine:
             conn.close()
 
     def _tx_recalculate(self, df: pd.DataFrame, column: str, params: Dict) -> tuple:
-        expression = params.get("expression", "")
+        expression = str(params.get("expression", "")).strip()
         if not column or column not in df.columns:
             return df, f"Column '{column}' not found"
         if not expression:
             return df, "Parameter 'expression' is required"
+        _BLOCKED = {"import", "exec", "eval(", "__", "open(", "os.", "sys.", "subprocess"}
+        if any(kw in expression.lower() for kw in _BLOCKED):
+            return df, f"Expression contains blocked keyword"
         try:
             df[column] = df.eval(expression)
             return df, f"Recalculated '{column}' = {expression}"
         except Exception:
+            safe_ns = {"__builtins__": {}, "abs": abs, "round": round,
+                        "float": float, "int": int, "str": str, "pd": pd, "np": np}
             results = []
             for _, row in df.iterrows():
                 try:
-                    results.append(eval(expression, {"__builtins__": {}}, {"row": row, "abs": abs, "round": round, "float": float, "int": int, "str": str, "pd": pd, "np": np}))
+                    results.append(eval(expression, safe_ns, {"row": row}))
                 except Exception:
                     results.append(None)
             df[column] = results

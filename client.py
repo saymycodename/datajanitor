@@ -39,6 +39,7 @@ class DataJanitorEnv(EnvClient[DataJanitorAction, DataJanitorObservation, DataJa
             column_count=obs_data.get("column_count", 0),
             step_number=obs_data.get("step_number", 0),
             max_steps=obs_data.get("max_steps", 50),
+            action_history=obs_data.get("action_history", []),
             done=payload.get("done", False),
             reward=payload.get("reward"),
             metadata=obs_data.get("metadata", {}),

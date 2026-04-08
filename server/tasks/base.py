@@ -19,8 +19,11 @@ class QualityCheck:
     check_fn: Callable[["DataEngine"], Tuple[float, str]]
 
     def evaluate(self, engine: "DataEngine") -> Tuple[float, str]:
-        score, detail = self.check_fn(engine)
-        return max(0.0, min(1.0, score)), detail
+        try:
+            score, detail = self.check_fn(engine)
+            return max(0.0, min(1.0, score)), detail
+        except Exception as exc:
+            return 0.0, f"Check failed with error: {exc}"
 
 
 @dataclass

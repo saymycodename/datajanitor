@@ -1,4 +1,4 @@
-"""Task 1 — Basic Cleanup (Easy): Employee directory with common data quality issues."""
+"""Task 1 — Basic Cleanup (Hard): Employee directory with interacting data quality issues."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from typing import Any, Dict, Tuple
 
 import numpy as np
 import pandas as pd
+from faker import Faker
 
 try:
     from server.tasks.base import QualityCheck, Task
@@ -14,26 +15,6 @@ try:
 except ImportError:
     from .base import QualityCheck, Task
     from ..data_engine import DataEngine
-
-FIRST_NAMES = [
-    "Alice", "Bob", "Charlie", "Diana", "Edward", "Fiona", "George", "Hannah",
-    "Ivan", "Julia", "Kevin", "Laura", "Michael", "Nancy", "Oscar", "Patricia",
-    "Quinn", "Rachel", "Samuel", "Tina", "Victor", "Wendy", "Xavier", "Yolanda",
-    "Zachary", "Adrian", "Brenda", "Craig", "Donna", "Eric", "Felicia", "Grant",
-    "Helen", "Ian", "Janet", "Keith", "Lisa", "Mark", "Nina", "Oliver",
-    "Paula", "Ralph", "Susan", "Thomas", "Uma", "Vincent", "Whitney", "Aaron",
-    "Bianca", "Derek",
-]
-
-LAST_NAMES = [
-    "Smith", "Johnson", "Williams", "Brown", "Jones", "Garcia", "Miller", "Davis",
-    "Rodriguez", "Martinez", "Anderson", "Taylor", "Thomas", "Hernandez", "Moore",
-    "Martin", "Jackson", "Thompson", "White", "Lopez", "Lee", "Gonzalez", "Harris",
-    "Clark", "Lewis", "Robinson", "Walker", "Perez", "Hall", "Young", "Allen",
-    "Sanchez", "Wright", "King", "Scott", "Green", "Baker", "Adams", "Nelson",
-    "Hill", "Ramirez", "Campbell", "Mitchell", "Roberts", "Carter", "Phillips",
-    "Evans", "Turner", "Torres", "Parker",
-]
 
 DEPARTMENTS = [
     "Engineering", "Marketing", "Sales", "Human Resources",
@@ -76,17 +57,11 @@ def check_required_fields(engine: DataEngine) -> Tuple[float, str]:
     if not existing:
         return 0.0, "Required columns (name, email, department) are missing"
     total = len(df) * len(existing)
-    null_count = 0
-    details = {}
-    for col in existing:
-        n = int(df[col].isnull().sum())
-        if n > 0:
-            details[col] = n
-            null_count += n
+    null_count = sum(int(df[c].isnull().sum()) for c in existing)
     if null_count == 0:
         return 1.0, "All required fields are populated"
-    score = 1.0 - null_count / total
-    return score, f"Null values in required columns: {details}"
+    details = {c: int(df[c].isnull().sum()) for c in existing if df[c].isnull().any()}
+    return 1.0 - null_count / total, f"Null values in required columns: {details}"
 
 
 def check_email_format(engine: DataEngine) -> Tuple[float, str]:
@@ -101,8 +76,7 @@ def check_email_format(engine: DataEngine) -> Tuple[float, str]:
     total = len(df)
     if valid == total:
         return 1.0, "All emails have valid format"
-    score = valid / total
-    return score, f"{total - valid}/{total} emails have invalid format"
+    return valid / total, f"{total - valid}/{total} emails have invalid format"
 
 
 def check_department_consistency(engine: DataEngine) -> Tuple[float, str]:
@@ -119,8 +93,7 @@ def check_department_consistency(engine: DataEngine) -> Tuple[float, str]:
     if valid == total:
         return 1.0, "All departments use consistent title case"
     variants = non_placeholder.str.strip().str.lower().value_counts()
-    score = valid / total
-    return score, (
+    return valid / total, (
         f"{total - valid}/{total} departments have inconsistent casing. "
         f"Unique (lowered): {dict(variants.head(8))}"
     )
@@ -146,11 +119,7 @@ def check_valid_ages(engine: DataEngine) -> Tuple[float, str]:
                 bad_examples.append(str(val))
     if valid == total:
         return 1.0, "All age values are valid integers in range 18-100"
-    score = valid / total
-    return score, (
-        f"{total - valid}/{total} ages are invalid. "
-        f"Examples: {bad_examples}"
-    )
+    return valid / total, f"{total - valid}/{total} ages are invalid. Examples: {bad_examples}"
 
 
 def check_clean_whitespace(engine: DataEngine) -> Tuple[float, str]:
@@ -169,8 +138,7 @@ def check_clean_whitespace(engine: DataEngine) -> Tuple[float, str]:
         return 1.0, "No string data to check"
     if dirty == 0:
         return 1.0, "No whitespace issues found"
-    score = 1.0 - dirty / total
-    return score, f"{dirty}/{total} string values have whitespace issues"
+    return 1.0 - dirty / total, f"{dirty}/{total} string values have whitespace issues"
 
 
 def check_date_format(engine: DataEngine) -> Tuple[float, str]:
@@ -179,13 +147,13 @@ def check_date_format(engine: DataEngine) -> Tuple[float, str]:
         return 0.0, "Column 'hire_date' not found"
     total = len(df)
     iso_pattern = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-    valid = int(df["hire_date"].dropna().apply(lambda x: bool(iso_pattern.match(str(x).strip()))).sum())
+    valid = int(df["hire_date"].dropna().apply(
+        lambda x: bool(iso_pattern.match(str(x).strip()))
+    ).sum())
     null_count = int(df["hire_date"].isnull().sum())
     if valid == total:
         return 1.0, "All dates in YYYY-MM-DD format"
-    score = valid / total
-    bad_count = total - valid
-    return score, f"{bad_count}/{total} dates not in YYYY-MM-DD format ({null_count} null)"
+    return valid / total, f"{total - valid}/{total} dates not in YYYY-MM-DD format ({null_count} null)"
 
 
 # ---------------------------------------------------------------------------
@@ -209,7 +177,7 @@ class BasicCleanupTask(Task):
                 "• Inconsistent date formats in hire_date\n\n"
                 "Clean the data to maximize the quality score, then submit."
             ),
-            difficulty="easy",
+            difficulty="hard",
             max_steps=30,
             quality_checks=[
                 QualityCheck("No Placeholder Strings", "Cells must not contain N/A, null, none, etc.", 0.15, check_no_placeholders),
@@ -223,115 +191,72 @@ class BasicCleanupTask(Task):
         )
 
     def generate_data(self, seed: int = 42) -> Dict[str, pd.DataFrame]:
+        fake = Faker()
+        Faker.seed(seed)
         rng = np.random.default_rng(seed)
         n = 100
 
-        first = rng.choice(FIRST_NAMES, n)
-        last = rng.choice(LAST_NAMES, n)
-        names = [f"{f} {l}" for f, l in zip(first, last)]
-        emails = [f"{f.lower()}.{l.lower()}@company.com" for f, l in zip(first, last)]
-        phones = [
-            f"{rng.integers(200, 999)}-{rng.integers(100, 999)}-{rng.integers(1000, 9999)}"
-            for _ in range(n)
-        ]
-        departments = rng.choice(DEPARTMENTS, n).tolist()
-        ages = rng.integers(22, 65, size=n).tolist()
-        salaries = (rng.integers(40, 150, size=n) * 1000.0).tolist()
+        df = pd.DataFrame({
+            "id": range(1, n + 1),
+            "name": [fake.name() for _ in range(n)],
+            "email": [fake.company_email() for _ in range(n)],
+            "phone": [fake.phone_number() for _ in range(n)],
+            "department": rng.choice(DEPARTMENTS, n).tolist(),
+            "age": [str(rng.integers(22, 65)) for _ in range(n)],
+            "salary": (rng.integers(40, 150, size=n) * 1000.0).tolist(),
+            "hire_date": [fake.date_between("-10y", "today").isoformat() for _ in range(n)],
+        })
 
-        from datetime import datetime, timedelta
-
-        base_date = datetime(2015, 1, 1)
-        hire_dates = [
-            (base_date + timedelta(days=int(rng.integers(0, 3650)))).strftime("%Y-%m-%d")
-            for _ in range(n)
-        ]
-
-        df = pd.DataFrame(
-            {
-                "id": list(range(1, n + 1)),
-                "name": names,
-                "email": emails,
-                "phone": phones,
-                "department": departments,
-                "age": [str(a) for a in ages],
-                "salary": salaries,
-                "hire_date": hire_dates,
-            }
-        )
-
-        # --- Aggressive Corruptions (target initial quality ~0.40-0.50) ---
+        # --- Corruptions (target initial quality ~0.45) ---
 
         # 1. Whitespace in ~35 names
-        ws_idx = rng.choice(n, 35, replace=False)
-        for idx in ws_idx:
-            variant = rng.integers(0, 4)
+        for idx in rng.choice(n, 35, replace=False):
             name = df.at[idx, "name"]
-            if variant == 0:
-                df.at[idx, "name"] = "  " + name
-            elif variant == 1:
-                df.at[idx, "name"] = name + "   "
-            elif variant == 2:
-                df.at[idx, "name"] = "  " + name + "  "
-            else:
-                parts = name.split(" ", 1)
-                df.at[idx, "name"] = parts[0] + "  " + (parts[1] if len(parts) > 1 else "")
+            v = rng.integers(0, 4)
+            df.at[idx, "name"] = [
+                f"  {name}", f"{name}   ", f"  {name}  ",
+                name.replace(" ", "  ", 1),
+            ][v]
 
-        # 2. Replace ~35 emails with placeholders / null
-        email_bad = rng.choice(n, 35, replace=False)
-        bad_email_pool = ["N/A", "n/a", "null", "none", "", "-", "not provided", "unknown"]
-        for idx in email_bad:
-            df.at[idx, "email"] = rng.choice(bad_email_pool)
+        # 2. ~35 emails → placeholder strings
+        placeholders = ["N/A", "n/a", "null", "none", "", "-", "not provided", "unknown"]
+        for idx in rng.choice(n, 35, replace=False):
+            df.at[idx, "email"] = rng.choice(placeholders)
 
-        # 3. Replace ~20 phones with placeholders
-        phone_bad = rng.choice(n, 20, replace=False)
-        for idx in phone_bad:
+        # 3. ~20 phones → placeholder strings
+        for idx in rng.choice(n, 20, replace=False):
             df.at[idx, "phone"] = rng.choice(["N/A", "null", "none", "", "-"])
 
-        # 4. Mess up ALL department casing
+        # 4. ALL departments → wrong casing
         for idx in range(n):
             dept = df.at[idx, "department"]
-            if dept is None or (isinstance(dept, float) and pd.isna(dept)):
+            if not isinstance(dept, str):
                 continue
             v = rng.integers(0, 3)
-            if v == 0:
-                df.at[idx, "department"] = dept.upper()
-            elif v == 1:
-                df.at[idx, "department"] = dept.lower()
-            else:
-                df.at[idx, "department"] = dept.swapcase()
+            df.at[idx, "department"] = [dept.upper(), dept.lower(), dept.swapcase()][v]
 
-        # 5. Non-numeric / out-of-range ages (~25 rows)
-        age_bad = rng.choice(n, 25, replace=False)
-        bad_age_pool = [
+        # 5. ~25 ages → non-numeric / out-of-range
+        bad_ages = [
             "twenty-five", "thirty", "N/A", "unknown", "-1", "999",
             "", "forty", "n/a", "null", "0", "150", "two hundred",
         ]
-        for idx in age_bad:
-            df.at[idx, "age"] = rng.choice(bad_age_pool)
+        for idx in rng.choice(n, 25, replace=False):
+            df.at[idx, "age"] = rng.choice(bad_ages)
 
-        # 6. Mixed date formats (~35 rows)
-        date_bad = rng.choice(n, 35, replace=False)
-        for idx in date_bad:
-            from datetime import datetime as dt
-
-            date_str = df.at[idx, "hire_date"]
+        # 6. ~35 dates → mixed formats
+        for idx in rng.choice(n, 35, replace=False):
             try:
-                d = dt.strptime(date_str, "%Y-%m-%d")
-            except (ValueError, TypeError):
+                d = pd.to_datetime(df.at[idx, "hire_date"])
+            except Exception:
                 continue
-            fmt_choice = rng.integers(0, 4)
-            if fmt_choice == 0:
-                df.at[idx, "hire_date"] = d.strftime("%m/%d/%Y")
-            elif fmt_choice == 1:
-                df.at[idx, "hire_date"] = d.strftime("%d-%m-%Y")
-            elif fmt_choice == 2:
-                df.at[idx, "hire_date"] = d.strftime("%b %d, %Y")
-            else:
-                df.at[idx, "hire_date"] = d.strftime("%m/%d/%y")
+            fmt = rng.integers(0, 4)
+            df.at[idx, "hire_date"] = [
+                d.strftime("%m/%d/%Y"), d.strftime("%d-%m-%Y"),
+                d.strftime("%b %d, %Y"), d.strftime("%m/%d/%y"),
+            ][fmt]
 
-        # 7. Null / placeholder departments (~20 rows)
-        dept_bad = rng.choice(n, 20, replace=False)
-        for idx in dept_bad:
+        # 7. ~20 departments → placeholder / null
+        for idx in rng.choice(n, 20, replace=False):
             df.at[idx, "department"] = rng.choice(["N/A", "TBD", "", "null", "none", "-"])
 
         return {"main": df}

@@ -1,15 +1,17 @@
 """FastAPI application for the DataJanitor environment."""
 
-from __future__ import annotations
+import sys
+import os
 
-from openenv.core.env_server.http_server import create_app
+# Ensure the project root is importable regardless of how the module is loaded
+_project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _project_root not in sys.path:
+    sys.path.insert(0, _project_root)
 
-try:
-    from models import DataJanitorAction, DataJanitorObservation
-    from server.environment import DataJanitorEnvironment
-except ImportError:
-    from ..models import DataJanitorAction, DataJanitorObservation
-    from .environment import DataJanitorEnvironment
+from openenv.core.env_server.http_server import create_app  # noqa: E402
+
+from models import DataJanitorAction, DataJanitorObservation  # noqa: E402
+from server.environment import DataJanitorEnvironment  # noqa: E402
 
 
 def create_datajanitor_environment() -> DataJanitorEnvironment:
@@ -32,10 +34,4 @@ def main(host: str = "0.0.0.0", port: int = 8000) -> None:
 
 
 if __name__ == "__main__":
-    import argparse
-
-    parser = argparse.ArgumentParser(description="DataJanitor environment server")
-    parser.add_argument("--host", default="0.0.0.0")
-    parser.add_argument("--port", type=int, default=8000)
-    args = parser.parse_args()
-    main(host=args.host, port=args.port)
+    main()
